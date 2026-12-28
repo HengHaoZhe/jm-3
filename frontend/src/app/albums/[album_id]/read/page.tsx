@@ -87,6 +87,8 @@ export function ReaderPage() {
   const pendingProgressRef = useRef<number | null>(null);
   const progressSaveInFlightRef = useRef(false);
   const currentPageRef = useRef(1);
+  const scrollPageUpdateRef = useRef(false);
+  const verticalReaderRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!albumId) {
@@ -273,6 +275,11 @@ export function ReaderPage() {
       return;
     }
 
+    if (scrollPageUpdateRef.current) {
+      scrollPageUpdateRef.current = false;
+      return;
+    }
+
     const frame = window.requestAnimationFrame(() => {
       scrollToActivePage();
     });
@@ -281,6 +288,39 @@ export function ReaderPage() {
       window.cancelAnimationFrame(frame);
     };
   }, [album, currentPage, progressRestored, readerMode]);
+
+  useEffect(() => {
+    if (readerMode !== "vertical" || !progressRestored) return;
+
+    let frame: number | null = null;
+    function handleScroll() {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        const pages = verticalReaderRef.current?.querySelectorAll<HTMLElement>("[data-page-number]");
+        if (!pages?.length) return;
+
+        const midpoint = window.innerHeight / 2;
+        const visiblePage = Array.from(pages).find((page) => {
+          const bounds = page.getBoundingClientRect();
+          return bounds.top <= midpoint && bounds.bottom > midpoint;
+        });
+        const pageNumber = Number(visiblePage?.dataset.pageNumber);
+        if (!isPositiveInteger(pageNumber) || pageNumber === currentPageRef.current) return;
+
+        currentPageRef.current = pageNumber;
+        scrollPageUpdateRef.current = true;
+        setCurrentPage(pageNumber);
+        setPageInput(String(pageNumber));
+      });
+    }
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+    };
+  }, [readerMode, progressRestored]);
 
   useEffect(() => {
     if (!album || readerMode !== "vertical" || !verticalLoadMoreRef.current) {
@@ -495,6 +535,7 @@ export function ReaderPage() {
 
     const page = clampPage(pageNumber, album.page_count);
 
+    scrollPageUpdateRef.current = false;
     setCurrentPage(page);
     setPageInput(String(page));
     void ensurePageBatchLoaded(page);
@@ -602,12 +643,10 @@ export function ReaderPage() {
           </button>
         </div>
       </header>
-      <div className={styles.progressTrack}>
+      <div className={`${styles.progressTrack} ${readerMode === "vertical" ? styles.progressTrackVertical : ""}`}>
         <div
           className={styles.progressBar}
-          style={{
-            width: `${progress}%`,
-          }}
+          style={readerMode === "vertical" ? { height: `${progress}%` } : { width: `${progress}%` }}
         />
       </div>
       <div className={styles.readerBody}>
@@ -659,11 +698,12 @@ export function ReaderPage() {
             />
           </div>
         ) : (
-          <div className={styles.verticalReader}>
+          <div ref={verticalReaderRef} className={styles.verticalReader}>
             <div className={styles.pages}>
               {loadedPages.map((readerPage) => (
                 <figure
                   key={readerPage.id}
+                  data-page-number={readerPage.sort_order}
                   ref={
                     currentPage === readerPage.sort_order
                       ? activePageRef
@@ -681,11 +721,6 @@ export function ReaderPage() {
                       src={getApiImageUrl(apiUrl, readerPage.url)}
                       alt={`Page ${readerPage.sort_order}`}
                       loading={readerPage.sort_order <= 2 ? "eager" : "lazy"}
-                      onLoad={
-                        currentPage === readerPage.sort_order
-                          ? scrollToActivePage
-                          : undefined
-                      }
                     />
                   )}
 

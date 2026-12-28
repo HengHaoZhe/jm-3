@@ -63,6 +63,21 @@ class EditAlbumResponseTest extends TestCase
             ->assertJsonCount(2, 'data.groups');
     }
 
+    public function test_numeric_directory_names_are_returned_as_strings(): void
+    {
+        $album = $this->createAlbum('numeric-folders');
+
+        $this->createPage($album, 1, '12/001.jpg');
+        $this->createPage($album, 2, '13/001.jpg');
+        $this->createPage($album, 3, '日本語/001.jpg');
+
+        $this->getJson("/api/albums/{$album->album_id}/edit")
+            ->assertOk()
+            ->assertJsonPath('data.groups.0.name', '12')
+            ->assertJsonPath('data.groups.1.name', '13')
+            ->assertJsonPath('data.groups.2.name', '日本語');
+    }
+
     private function createAlbum(string $albumId): Album
     {
         return Album::create([

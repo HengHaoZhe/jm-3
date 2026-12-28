@@ -173,13 +173,16 @@
    ========================================================= */
 
 .progressTrack {
-  position: relative;
-  z-index: 90;
+  position: fixed;
+  z-index: 101;
+  bottom: 0;
+  left: 0;
 
   width: 100%;
   height: 3px;
 
   background: #222;
+  pointer-events: none;
 }
 
 .progressBar {
@@ -188,6 +191,19 @@
   background: #fff;
 
   transition: width 0.2s ease;
+}
+
+.progressTrackVertical {
+  top: 0;
+  bottom: auto;
+  width: 3px;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.progressTrackVertical .progressBar {
+  width: 100%;
+  transition: height 0.2s ease;
 }
 
 /* =========================================================

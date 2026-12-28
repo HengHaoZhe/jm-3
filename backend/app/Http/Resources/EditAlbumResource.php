@@ -21,7 +21,7 @@ class EditAlbumResource extends JsonResource
         $groups = $pages
             ->groupBy(fn ($page) => $this->pageDirectory($page->file_path))
             ->map(fn ($groupPages, $name) => [
-                'name' => $name,
+                'name' => (string) $name,
                 'pages' => PageResource::collection($groupPages->values()),
             ])
             ->values();

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\File;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 class MangaDownloadService
@@ -49,22 +50,18 @@ class MangaDownloadService
     File::ensureDirectoryExists($workingDirectory);
 
     try {
-      $command = sprintf('%s %s %s', escapeshellarg($python), escapeshellarg($script), escapeshellarg($albumId));
-
-      $output = [];
-      $exitCode = 0;
-
       $execStart = microtime(true);
       // Run Python from the album's temporary directory.
-      exec(
-        'cd /d ' . escapeshellarg($workingDirectory) . ' && ' . $command . ' 2>&1',
-        $output,
-        $exitCode
-      );
+      $process = new Process([$python, '-X', 'utf8', $script, $albumId], $workingDirectory, [
+        'JM_USERNAME' => config('manga.jm_username') ?: '',
+        'JM_PASSWORD' => config('manga.jm_password') ?: '',
+      ]);
+      $process->setTimeout(null);
+      $process->run();
       $downloadExecDuration = microtime(true) - $execStart;
 
-      if ($exitCode !== 0) {
-        throw new RuntimeException("Failed to download album {$albumId}:\n" . implode("\n", $output));
+      if (!$process->isSuccessful()) {
+        throw new RuntimeException("Failed to download album {$albumId}:\n" . $process->getOutput() . $process->getErrorOutput());
       }
 
       $moveStart = microtime(true);

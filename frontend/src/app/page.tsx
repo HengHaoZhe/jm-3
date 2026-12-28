@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import styles from "./page.module.css";
@@ -27,6 +27,14 @@ function getAlbumTitle(album: Album): string {
 }
 
 export default function Home() {
+  return (
+    <Suspense fallback={null}>
+      <HomeContent />
+    </Suspense>
+  );
+}
+
+function HomeContent() {
   const searchParams = useSearchParams();
 
   const { apiUrl: apiBaseUrl } = useApiBaseUrl();
@@ -35,6 +43,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deletingAlbumId, setDeletingAlbumId] = useState<number | null>(null);
+  const [redownloadingAlbumId, setRedownloadingAlbumId] = useState<number | null>(null);
   const [redownloadingFailed, setRedownloadingFailed] = useState(false);
 
   const [search, setSearch] = useState("");
@@ -416,6 +425,26 @@ export default function Home() {
     }
   }
 
+  async function handleRedownloadAlbum(album: Album) {
+    try {
+      setActionError(null);
+      setRedownloadingAlbumId(album.id);
+      const response = await apiFetch(`/albums/${album.album_id}/redownload`, {
+        method: "POST",
+      });
+
+      if (!response.ok) {
+        throw new Error(await getApiErrorMessage(response, `Failed to redownload album (${response.status}).`));
+      }
+
+      await refreshAlbums();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to redownload album.");
+    } finally {
+      setRedownloadingAlbumId(null);
+    }
+  }
+
   async function handleDeleteAlbum(album: Album) {
     const confirmed = window.confirm(
       `Delete album #${album.album_id}? This also removes its downloaded files and cannot be undone.`,
@@ -690,6 +719,17 @@ export default function Home() {
                         </td>
 
                         <td className={styles.actionsCell}>
+                          <button
+                            type="button"
+                            className={styles.redownloadButton}
+                            onClick={() => handleRedownloadAlbum(album)}
+                            disabled={redownloadingAlbumId !== null}
+                            aria-label={`Redownload ${getAlbumTitle(album)}`}
+                            title="Redownload"
+                          >
+                            <i className="bx bx-download" aria-hidden="true" />
+                          </button>
+
                           <Link
                             href={getAlbumPath(album.album_id)}
                             className={styles.viewButton}
