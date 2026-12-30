@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sys
 
@@ -9,6 +10,25 @@ for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 import jmcomic
+
+
+def collect_failures(downloader):
+    failures = []
+    for photo, error in downloader.download_failed_photo:
+        failures.append({
+            "type": "chapter", "id": str(photo.photo_id),
+            "title": str(photo.name), "number": str(photo.sort),
+            "error": str(error), "error_type": type(error).__name__,
+        })
+    for image, error in downloader.download_failed_image:
+        photo = image.from_photo
+        failures.append({
+            "type": "image", "id": str(image.filename),
+            "chapter_id": str(image.aid), "page": image.index,
+            "chapter_title": str(photo.name) if photo else None,
+            "error": str(error), "error_type": type(error).__name__,
+        })
+    return failures
 
 
 async def main():
@@ -37,8 +57,13 @@ async def main():
                 f"with failed images: {downloader.download_failed_image}",
                 file=sys.stderr,
             )
-        # Tell Laravel that the download completed.
-        print(f"SUCCESS: Album {album_id} downloaded.")
+        failures = collect_failures(downloader)
+        print("JM_RESULT:" + json.dumps({"status": "completed" if downloader.all_success else "partial", "failures": failures}, ensure_ascii=False))
+        return 0
+    except jmcomic.PartialDownloadFailedException as e:
+        downloader = e.downloader
+        failures = collect_failures(downloader)
+        print("JM_RESULT:" + json.dumps({"status": "partial", "failures": failures}, ensure_ascii=False))
         return 0
     except jmcomic.MissingAlbumPhotoException:
         print(

@@ -241,19 +241,47 @@ class AlbumController extends Controller
     ]);
   }
 
+  public function uploadPages(Request $request, Album $album, AlbumImportService $importService)
+  {
+    $validated = $request->validate([
+      'files' => ['required', 'array', 'min:1'],
+      'files.*' => ['required', 'file', 'image'],
+      'paths' => ['required', 'array', 'size:' . count($request->file('files', []))],
+      'paths.*' => ['required', 'string', 'max:1000'],
+    ]);
+    $base = config('manga.storage_path') . DIRECTORY_SEPARATOR . $album->album_id;
+    foreach ($validated['files'] as $index => $file) {
+      $path = str_replace('\\', '/', $validated['paths'][$index]);
+      $parts = explode('/', $path);
+      foreach ($parts as $part) {
+        if ($part === '' || $part === '.' || $part === '..' || str_contains($part, ':')) {
+          return response()->json(['message' => 'Invalid file path.'], 422);
+        }
+      }
+      if (!@getimagesize($file->getPathname())) {
+        return response()->json(['message' => 'Invalid image file.'], 422);
+      }
+      $target = $base . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $parts);
+      File::ensureDirectoryExists(dirname($target));
+      if (!is_file($target) || !@getimagesize($target)) {
+        if (!File::copy($file->getPathname(), $target)) {
+          throw new RuntimeException('Could not save uploaded image.');
+        }
+      }
+    }
+    $importService->import($album);
+    return new EditAlbumResource($album->fresh()->load('pages'));
+  }
+
   public function importPages(Album $album, AlbumImportService $importService)
   {
     try {
-      $importService->import($album, allowEmpty: true);
+      $importService->import($album);
     } catch (RuntimeException $e) {
       return response()->json([
         'message' => $e->getMessage(),
       ], 422);
     }
-
-    $album->update([
-      'status' => Album::STATUS_COMPLETED,
-    ]);
 
     return new EditAlbumResource(
       $album->fresh()->load('pages')
@@ -306,15 +334,7 @@ class AlbumController extends Controller
    */
   private function requeueAlbum(Album $album): void
   {
-    DB::transaction(function () use ($album) {
-      // Clear previously imported pages so the next run rebuilds them.
-      $album->pages()->delete();
-
-      $album->update([
-        'status' => Album::STATUS_QUEUED,
-        'page_count' => 0,
-      ]);
-    });
+    $album->update(['status' => Album::STATUS_QUEUED]);
 
     DownloadAlbumJob::dispatch($album);
   }

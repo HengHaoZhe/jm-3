@@ -216,6 +216,29 @@ export default function EditAlbumPage() {
     setImportError(null);
   }
 
+  async function uploadPages(files: FileList | null) {
+    if (!files?.length) return;
+    const body = new FormData();
+    for (const file of Array.from(files)) {
+      body.append("files[]", file);
+      body.append("paths[]", file.webkitRelativePath || file.name);
+    }
+    try {
+      setImporting(true);
+      resetErrors();
+      const response = await apiFetch(`/albums/${albumId}/upload-pages`, { method: "POST", body });
+      if (!response.ok) throw new Error(await getApiErrorMessage(response, "Failed to upload files."));
+      const result: EditAlbumResponse = await response.json();
+      setAlbum(result.data);
+      setEditPageCount(String(result.data.page_count));
+      setEditGroups(result.data.groups);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Failed to upload files.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function importPages() {
     try {
       setImporting(true);
@@ -449,11 +472,15 @@ export default function EditAlbumPage() {
                 <span className={styles.importLabel}>Import Files</span>
 
                 <p className={styles.importDescription}>
-                  Import image files from the album folder and rebuild the page
-                  list.
+                  Choose image files or a folder, or scan the existing album folder.
                 </p>
               </div>
 
+              <input type="file" accept="image/*" multiple disabled={editBusy}
+                onChange={(event) => { void uploadPages(event.target.files); event.target.value = ""; }} />
+              <input type="file" multiple disabled={editBusy}
+                {...({ webkitdirectory: "", directory: "" } as React.InputHTMLAttributes<HTMLInputElement>)}
+                onChange={(event) => { void uploadPages(event.target.files); event.target.value = ""; }} />
               <button
                 type="button"
                 className={styles.importButton}

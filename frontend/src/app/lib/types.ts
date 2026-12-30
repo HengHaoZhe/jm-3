@@ -2,6 +2,7 @@ export const ALBUM_STATUSES = [
   "queued",
   "downloading",
   "completed",
+  "partial",
   "failed",
 ] as const;
 
@@ -13,6 +14,7 @@ export const ALBUM_STATUS_LABELS: Record<AlbumStatus, string> = {
   queued: "Queued",
   downloading: "Downloading",
   completed: "Completed",
+  partial: "Partial",
   failed: "Failed",
 };
 

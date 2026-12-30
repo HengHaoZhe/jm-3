@@ -34,95 +34,98 @@ class MangaDownloadService
    * Download an album and move the resulting
    * files into the permanent manga directory.
    */
-  public function download(string $albumId): void
+  public function download(string $albumId): array
   {
-    $downloadStart = microtime(true);
-    $python = 'py';
-
-    $script = $this->downloaderDirectory . DIRECTORY_SEPARATOR . 'jm-downloader.py';
-
+    $workingDirectory = $this->downloadDirectory . DIRECTORY_SEPARATOR . $albumId . '-' . uniqid();
+    File::ensureDirectoryExists($workingDirectory);
+    $process = new Process(['py', '-X', 'utf8', $this->downloaderDirectory . DIRECTORY_SEPARATOR . 'jm-downloader.py', $albumId], $workingDirectory, [
+      'JM_USERNAME' => config('manga.jm_username') ?: '',
+      'JM_PASSWORD' => config('manga.jm_password') ?: '',
+    ]);
+    $process->setTimeout(null);
+    $process->run();
+    $result = ['status' => $process->isSuccessful() ? 'completed' : 'failed', 'failures' => []];
+    foreach (preg_split('/\R/', $process->getOutput()) as $line) {
+      if (str_starts_with($line, 'JM_RESULT:')) {
+        $result = json_decode(substr($line, 10), true) ?: $result;
+      }
+    }
+    if (!$process->isSuccessful()) {
+      $result['failures'][] = ['error' => $process->getErrorOutput() ?: $process->getOutput()];
+    }
+    foreach ($result['failures'] as $failure) {
+      logger()->warning('ALBUM DOWNLOAD: missing content', ['album_id' => $albumId] + $failure);
+    }
+    if ($result['status'] === 'partial' && empty($result['failures'])) {
+      logger()->warning('ALBUM DOWNLOAD: incomplete; missing content was not identified', ['album_id' => $albumId]);
+    }
     $destination = $this->mangaDirectory . DIRECTORY_SEPARATOR . $albumId;
     File::ensureDirectoryExists($destination);
+    $directories = File::directories($workingDirectory);
+    // jmcomic normally creates a single album wrapper directory.
+    $source = count($directories) === 1 ? $directories[0] : $workingDirectory;
+    if ($result['status'] === 'partial') {
+      $result['backup_directory'] = $this->replaceWithPartialDownload($source, $destination, $workingDirectory);
+      $result['working_directory'] = $workingDirectory;
+      return $result;
+    }
+    foreach (File::allFiles($source) as $file) {
+      if (!@getimagesize($file->getPathname())) {
+        continue;
+      }
+      $relative = substr($file->getPathname(), strlen($source) + 1);
+      $target = $destination . DIRECTORY_SEPARATOR . $relative;
+      File::ensureDirectoryExists(dirname($target));
+      if (is_file($target) && @getimagesize($target)) {
+        continue;
+      }
+      if (!File::copy($file->getPathname(), $target)) {
+        throw new RuntimeException("Could not copy downloaded file: {$relative}. Temporary files remain in {$workingDirectory}");
+      }
+    }
+    $result['working_directory'] = $workingDirectory;
+    return $result;
+  }
 
-    // Each album gets its own temporary working directory.
-    $workingDirectory = $this->downloadDirectory . DIRECTORY_SEPARATOR . $albumId;
-
-    File::ensureDirectoryExists($workingDirectory);
-
+  /** Stage and swap a partial download, keeping the previous album for recovery. */
+  public function replaceWithPartialDownload(string $source, string $destination, string $workingDirectory): ?string
+  {
+    $stage = $destination . '-stage-' . uniqid();
+    $backup = $destination . '-backup-' . uniqid();
+    File::ensureDirectoryExists($stage);
+    $count = 0;
     try {
-      $execStart = microtime(true);
-      // Run Python from the album's temporary directory.
-      $process = new Process([$python, '-X', 'utf8', $script, $albumId], $workingDirectory, [
-        'JM_USERNAME' => config('manga.jm_username') ?: '',
-        'JM_PASSWORD' => config('manga.jm_password') ?: '',
-      ]);
-      $process->setTimeout(null);
-      $process->run();
-      $downloadExecDuration = microtime(true) - $execStart;
-
-      if (!$process->isSuccessful()) {
-        throw new RuntimeException("Failed to download album {$albumId}:\n" . $process->getOutput() . $process->getErrorOutput());
+      foreach (File::allFiles($source) as $file) {
+        if (!@getimagesize($file->getPathname())) {
+          continue;
+        }
+        $relative = substr($file->getPathname(), strlen($source) + 1);
+        $target = $stage . DIRECTORY_SEPARATOR . $relative;
+        File::ensureDirectoryExists(dirname($target));
+        if (!File::copy($file->getPathname(), $target)) {
+          throw new RuntimeException("Could not stage downloaded file: {$relative}");
+        }
+        $count++;
       }
-
-      $moveStart = microtime(true);
-      $this->organizeDownloadedFiles($albumId, $workingDirectory);
-      $fileMoveDuration = microtime(true) - $moveStart;
-
-      logger()->info('ALBUM DOWNLOAD: complete', [
-        'album_id' => $albumId,
-        'download_exec_duration' => $downloadExecDuration,
-        'file_move_organization_duration' => $fileMoveDuration,
-        'total_download_duration' => microtime(true) - $downloadStart,
-      ]);
-    } catch (Throwable $e) {
-      logger()->error('ALBUM DOWNLOAD: failed', [
-        'album_id' => $albumId,
-        'total_download_duration' => microtime(true) - $downloadStart,
-        'exception' => $e->getMessage(),
-      ]);
-      throw $e;
+      if ($count === 0) {
+        throw new RuntimeException("No valid images in partial download. Temporary files remain in {$workingDirectory}");
+      }
+      $hadDestination = File::isDirectory($destination);
+      if ($hadDestination && !File::moveDirectory($destination, $backup)) {
+        throw new RuntimeException("Could not back up existing album: {$destination}");
+      }
+      if (!File::moveDirectory($stage, $destination)) {
+        if ($hadDestination && !File::moveDirectory($backup, $destination)) {
+          throw new RuntimeException("Could not install partial download or restore album. Backup: {$backup}");
+        }
+        throw new RuntimeException("Could not install partial download. Temporary files remain in {$workingDirectory}");
+      }
+      logger()->info('ALBUM DOWNLOAD: partial folders replaced', ['images' => $count, 'backup_directory' => $hadDestination ? $backup : null]);
+      return $hadDestination ? $backup : null;
     } finally {
-      // Always remove the temporary directory.
-      if (File::isDirectory($workingDirectory)) {
-        File::deleteDirectory($workingDirectory);
+      if (File::isDirectory($stage)) {
+        File::deleteDirectory($stage);
       }
-    }
-  }
-
-  private function organizeDownloadedFiles(string $albumId, string $workingDirectory): void
-  {
-    $downloadDirectories = File::directories($workingDirectory);
-
-    if (empty($downloadDirectories)) {
-      throw new RuntimeException("No downloaded folders found for album {$albumId}.");
-    }
-
-    $destination = $this->mangaDirectory . DIRECTORY_SEPARATOR . $albumId;
-
-    if (count($downloadDirectories) === 1) {
-      $this->moveSingleFolderContents(reset($downloadDirectories), $destination);
-    } else {
-      $this->moveMultipleFolders($downloadDirectories, $destination);
-    }
-  }
-
-  private function moveSingleFolderContents(string $source, string $destination): void
-  {
-    foreach (File::directories($source) as $directory) {
-      File::moveDirectory($directory, $destination . DIRECTORY_SEPARATOR . basename($directory));
-    }
-
-    foreach (File::files($source) as $file) {
-      File::move($file->getPathname(), $destination . DIRECTORY_SEPARATOR . $file->getFilename());
-    }
-
-    File::deleteDirectory($source);
-  }
-
-  private function moveMultipleFolders(array $directories, string $destination): void
-  {
-    foreach ($directories as $directory) {
-      File::moveDirectory($directory, $destination . DIRECTORY_SEPARATOR . basename($directory));
     }
   }
 }

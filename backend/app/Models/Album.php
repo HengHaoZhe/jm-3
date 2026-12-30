@@ -9,6 +9,7 @@ class Album extends Model
 {
   public const STATUS_QUEUED = 'queued';
   public const STATUS_DOWNLOADING = 'downloading';
+  public const STATUS_PARTIAL = 'partial';
   public const STATUS_COMPLETED = 'completed';
   public const STATUS_FAILED = 'failed';
 
@@ -17,7 +18,13 @@ class Album extends Model
     'title',
     'status',
     'page_count',
+    'download_errors',
   ];
+  protected function casts(): array
+  {
+    return ['download_errors' => 'array'];
+  }
+
   public function getRouteKeyName(): string
   {
     return 'album_id';

@@ -20,6 +20,7 @@ class AlbumResource extends JsonResource
       'title' => $this->title,
       'status' => $this->status,
       'page_count' => $this->page_count,
+      'download_errors' => $this->download_errors,
       'pages' => PageResource::collection($this->whenLoaded('pages')),
       'created_at' => $this->created_at,
     ];

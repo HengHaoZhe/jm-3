@@ -14,19 +14,15 @@ class AlbumImportService
    * Import all image files from an album directory
    * and create the corresponding Page records.
    */
-  public function import(Album $album, bool $allowEmpty = false): void
+  public function import(Album $album): void
   {
     $albumId = $album->album_id;
     $importStart = microtime(true);
     $albumDirectory = config('manga.storage_path') . DIRECTORY_SEPARATOR . $albumId;
 
     if (!File::isDirectory($albumDirectory)) {
-      if ($allowEmpty) {
-        $this->clearPages($album, $albumId, $importStart, 'album directory does not exist');
-        return;
-      }
-
-      throw new RuntimeException("Album directory does not exist: {$albumDirectory}");
+      $this->clearPages($album, $albumId, $importStart, 'album directory does not exist');
+      return;
     }
 
     $scanStart = microtime(true);
@@ -34,12 +30,8 @@ class AlbumImportService
     $fileScanDuration = microtime(true) - $scanStart;
 
     if (empty($files)) {
-      if ($allowEmpty) {
-        $this->clearPages($album, $albumId, $importStart, 'no image files found');
-        return;
-      }
-
-      throw new RuntimeException("No image files found for album {$albumId}.");
+      $this->clearPages($album, $albumId, $importStart, 'no image files found');
+      return;
     }
 
     $sortStart = microtime(true);
@@ -66,18 +58,29 @@ class AlbumImportService
     $insertStart = microtime(true);
     $chunkCount = 0;
 
-    DB::transaction(function () use ($album, $pageRows, &$chunkCount) {
-      // Remove any existing page records.
-      $album->pages()->delete();
-
-      foreach (array_chunk($pageRows, 500) as $chunk) {
-        DB::table('pages')->insert($chunk);
-        $chunkCount++;
+    DB::transaction(function () use ($album, $pageRows, $timestamp, &$chunkCount) {
+      $existingPages = $album->pages()->get();
+      $existing = $existingPages->keyBy('file_path');
+      $retainedIds = [];
+      // Move existing sort orders out of the way of the unique constraint.
+      $offset = (int) $album->pages()->max('sort_order') + count($pageRows) + 1;
+      DB::table('pages')->where('album_id', $album->album_id)->increment('sort_order', $offset);
+      $order = 1;
+      foreach ($pageRows as $row) {
+        $page = $existing->pull($row['file_path']);
+        if ($page) {
+          DB::table('pages')->where('id', $page->id)->update(['sort_order' => $order, 'updated_at' => $timestamp]);
+          $retainedIds[] = $page->id;
+        } else {
+          $row['sort_order'] = $order;
+          DB::table('pages')->insert($row);
+        }
+        $order++;
       }
-
-      $album->update([
-        'page_count' => count($pageRows),
-      ]);
+      // Remove missing paths and any duplicate records for the same path.
+      $removedIds = $existingPages->pluck('id')->diff($retainedIds);
+      DB::table('pages')->whereIn('id', $removedIds)->delete();
+      $album->update(['page_count' => $order - 1]);
     });
     $pageInsertDuration = microtime(true) - $insertStart;
 

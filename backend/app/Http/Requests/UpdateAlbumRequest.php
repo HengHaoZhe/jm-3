@@ -33,6 +33,7 @@ class UpdateAlbumRequest extends FormRequest
           Album::STATUS_QUEUED,
           Album::STATUS_DOWNLOADING,
           Album::STATUS_COMPLETED,
+          Album::STATUS_PARTIAL,
           Album::STATUS_FAILED,
         ]),
       ],
